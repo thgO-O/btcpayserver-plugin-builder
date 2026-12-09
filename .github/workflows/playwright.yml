@@ -2,7 +2,7 @@ name: PluginBuilder Tests
 
 on:
   push:
-    branches: [ "master" ]
+    branches: [ "ci-benchmark/parallel-tests-after" ]
   pull_request:
     branches: [ "master" ]
 
@@ -77,6 +77,46 @@ jobs:
           grep -Eq \
             '<Counters [^>]*total="[1-9][0-9]*"' \
             "$RUNNER_TEMP/without-executor-test-results/without-executor.trx"
+
+      - name: Fingerprint benchmark test results
+        id: benchmark
+        run: |
+          python3 - <<'PY'
+          from collections import Counter
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          test_files = {
+              "application": "without-executor-test-results/without-executor.trx",
+              "local-compose": "local-compose-test-results/local-compose-build.trx",
+              "readiness": "executor-readiness-test-results/executor-readiness.trx",
+              "executor": "executor-test-results/executor-integration.trx",
+          }
+          runner_temp = Path(os.environ["RUNNER_TEMP"])
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as outputs:
+              for suite in ["application"]:
+                  root = ElementTree.parse(runner_temp / test_files[suite]).getroot()
+                  cases = sorted((case.attrib["testName"], case.attrib["outcome"])
+                                 for case in root.findall(".//{*}UnitTestResult"))
+                  assert cases, f"No executed tests for {suite}"
+                  outcomes = Counter(outcome for _, outcome in cases)
+                  report = json.dumps(cases, separators=(",", ":")).encode("utf-8")
+                  digest = hashlib.sha256(report).hexdigest()
+                  counts = f't{len(cases)}-p{outcomes["Passed"]}-s{outcomes["NotExecuted"]}-f{outcomes["Failed"]}'
+                  (runner_temp / f"benchmark-{suite}.json").write_bytes(report)
+                  print(f"{suite}={counts}-{digest}", file=outputs)
+          PY
+
+      - name: Upload application test inventory
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-application-${{ steps.benchmark.outputs.application }}
+          path: ${{ runner.temp }}/benchmark-application.json
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Cleanup Docker dependencies
         if: always()
@@ -303,6 +343,62 @@ jobs:
           sudo grep -Eq \
             '<Counters [^>]*total="[1-9][0-9]*"' \
             "$RUNNER_TEMP/executor-test-results/executor-integration.trx"
+
+      - name: Fingerprint benchmark test results
+        id: benchmark
+        run: |
+          python3 - <<'PY'
+          from collections import Counter
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          test_files = {
+              "application": "without-executor-test-results/without-executor.trx",
+              "local-compose": "local-compose-test-results/local-compose-build.trx",
+              "readiness": "executor-readiness-test-results/executor-readiness.trx",
+              "executor": "executor-test-results/executor-integration.trx",
+          }
+          runner_temp = Path(os.environ["RUNNER_TEMP"])
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as outputs:
+              for suite in ["local-compose", "readiness", "executor"]:
+                  root = ElementTree.parse(runner_temp / test_files[suite]).getroot()
+                  cases = sorted((case.attrib["testName"], case.attrib["outcome"])
+                                 for case in root.findall(".//{*}UnitTestResult"))
+                  assert cases, f"No executed tests for {suite}"
+                  outcomes = Counter(outcome for _, outcome in cases)
+                  report = json.dumps(cases, separators=(",", ":")).encode("utf-8")
+                  digest = hashlib.sha256(report).hexdigest()
+                  counts = f't{len(cases)}-p{outcomes["Passed"]}-s{outcomes["NotExecuted"]}-f{outcomes["Failed"]}'
+                  (runner_temp / f"benchmark-{suite}.json").write_bytes(report)
+                  print(f"{suite}={counts}-{digest}", file=outputs)
+          PY
+
+      - name: Upload local-compose test inventory
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-local-compose-${{ steps.benchmark.outputs.local-compose }}
+          path: ${{ runner.temp }}/benchmark-local-compose.json
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload readiness test inventory
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-readiness-${{ steps.benchmark.outputs.readiness }}
+          path: ${{ runner.temp }}/benchmark-readiness.json
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload executor test inventory
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-executor-${{ steps.benchmark.outputs.executor }}
+          path: ${{ runner.temp }}/benchmark-executor.json
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Cleanup Docker
         if: always()
