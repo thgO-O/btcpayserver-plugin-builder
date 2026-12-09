@@ -1,4 +1,5 @@
 name: PluginBuilder Tests
+run-name: Parallel CI benchmark (Ubuntu mirror retry)
 
 on:
   push:
